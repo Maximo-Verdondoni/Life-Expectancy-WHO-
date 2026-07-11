@@ -1,0 +1,91 @@
+---
+title: "Actividad Final Evaluativa "
+subtitle: "Taller de Preprocesamiento de Datos - Universidad Austral - Rosario"
+author: 
+  - Sevilla Paz
+  - Verdondoni, Máximo
+date: today
+lang: es
+toc: true
+fig-align: center
+number-sections: true
+code-line-numbers: true
+format: 
+  html:
+    self-contained: true
+    df-print: paged
+    theme:
+      light: sandstone
+      dark: slate
+editor: visual
+knitr:
+  opts_chunk: 
+    message: false
+execute: 
+  echo: false
+---
+
+```{r}
+library(tidyverse)
+library(ggplot2)
+library(car)
+library(MASS)
+library(broom)
+```
+
+```{r}
+path <- "C:\\Users\\maxim\\Documents\\Austral\\3ro\\1C\\Taller Procesamiento Datos\\Final\\Life Expectancy Data.csv"
+
+df_raw <- read_csv(path, col_names = TRUE)
+```
+
+# Introducción
+
+A pesar de la extensa literatura empírica orientada a comprender los factores que determinan la esperanza de vida a nivel global, gran parte de las investigaciones previas se han limitado al análisis aislado de variables demográficas y de ingresos. Históricamente, estas aproximaciones han omitido el impacto crítico de métricas sanitarias como la inmunización y el desarrollo humano integral. En este contexto, el presente trabajo busca aportar evidencia robusta mediante un **análisis centrado exclusivamente en el año 2015**, utilizando un conjunto de datos consolidado a partir de los registros del Global Health Observatory (GHO) de la Organización Mundial de la Salud (OMS) y las Naciones Unidas. Al enfocar el estudio en este período específico, se elimina el sesgo de autocorrelación temporal permitiendo capturar una radiografía nítida y estabilizada de los determinantes de la longevidad.
+
+El corpus de datos estructura sus variables predictoras en cuatro categorías fundamentales: factores de inmunización (incluyendo la cobertura contra la Hepatitis B, la Polio y la Difteria), de mortalidad, económicos y sociales. Esta granularidad ofrece una base empírica sólida para identificar qué variables específicas impactan negativamente en la esperanza de vida, proveyendo un marco analítico de alto rigor para orientar políticas de salud pública.
+
+Para extraer inferencias estadísticamente significativas, la investigación implementa una estrategia de modelado dual. Ambos abordajes comparten estrictamente el mismo espacio de características garantizando que ambos modelos relaten la misma dinámica subyacente:
+
+-   **Modelo de Regresión Lineal Múltiple:** Diseñado para predecir la variable respuesta cuantitativa en su escala continua original (`Life.expectancy`). Este enfoque permitirá cuantificar la magnitud y la dirección del impacto aislado que cada predictor ejerce sobre la expectativa de vida esperada en años.
+
+-   **Modelo de Regresión Logística:** Orientado a resolver un problema de clasificación binaria derivado de la variable objetivo. Para este modelo, la esperanza de vida se transforma en una variable categórica dicotómica (*esperanza_alta* y *esperanza_baja*). El criterio de partición principal se establece en la mediana de la distribución muestral de 2015; esta decisión metodológica garantiza un balanceo equitativo de las clases, optimizando la convergencia del entrenamiento y la interpretabilidad de la métrica AUC. A modo de análisis de robustez, se contrastarán estos resultados iterando la partición bajo un umbral de 70 años, valor utilizado como estándar de desarrollo por la OMS.
+
+Bajo este diseño experimental, se omite de forma rigurosa la inclusión de la métrica continua original como variable predictora en la clasificación logística, previniendo la fuga de información (*data leakage*)
+
+# 1. Descripción General
+
+```{r}
+# Carga, limpieza de nombres de columnas y filtrado transversal
+df_2015 <- df_raw |>
+  rename_with(trimws) |>       # Elimina espacios al inicio y final de los nombres
+  filter(Year == 2015) |>       # Aislamos el corte transversal
+  dplyr::select(-Year)
+```
+
+A continuación, se detalla la estructura y definición de las variables predictoras y la variable respuesta presentes en el conjunto de datos para la construcción de los modelos.
+
+|  |  |  |
+|----|----|----|
+| **Variable** | **Tipo de Dato** | **Descripción** |
+| **Country** | Categórica | Nombre del país. |
+| **Status** | Categórica | Clasificación del país como Desarrollado (*Developed*) o en Vías de Desarrollo (*Developing*). |
+| **Life expectancy** | Continua | **Variable Respuesta.** Esperanza de vida al nacer, expresada en años. |
+| **Adult Mortality** | Continua | Tasa de mortalidad en adultos de ambos sexos (probabilidad de morir entre los 15 y 60 años por cada 1000 habitantes). |
+| **infant deaths** | Continua | Número de muertes infantiles por cada 1000 habitantes. |
+| **Alcohol** | Continua | Consumo registrado de alcohol puro per cápita en litros (población mayor a 15 años). |
+| **percentage expenditure** | Continua | Gasto en salud expresado como porcentaje del Producto Bruto Interno per cápita. |
+| **Hepatitis B** | Continua | Cobertura de inmunización contra la Hepatitis B en niños de 1 año (%). |
+| **Measles** | Continua | Número de casos reportados de sarampión por cada 1000 habitantes. |
+| **BMI** | Continua | Índice de Masa Corporal (IMC) promedio de la población general. |
+| **under-five deaths** | Continua | Número de muertes en niños menores de cinco años por cada 1000 habitantes. |
+| **Polio** | Continua | Cobertura de inmunización contra la Polio en niños de 1 año (%). |
+| **Total expenditure** | Continua | Gasto gubernamental general en salud como porcentaje del gasto gubernamental total (%). |
+| **Diphtheria** | Continua | Cobertura de inmunización contra el toxoide tetánico y la difteria (DTP3) en niños de 1 año (%). |
+| **HIV/AIDS** | Continua | Muertes por cada 1000 nacidos vivos a causa de VIH/SIDA (niños de 0 a 4 años). |
+| **GDP** | Continua | Producto Bruto Interno (PBI) per cápita en USD. |
+| **Population** | Continua | Población total del país. |
+| **thinness 1-19 years** | Continua | Prevalencia de delgadez en niños y adolescentes de 10 a 19 años (%). |
+| **thinness 5-9 years** | Continua | Prevalencia de delgadez en niños de 5 a 9 años (%). |
+| **Income composition of resources** | Continua | Índice de Desarrollo Humano en términos de composición de ingresos (rango de 0 a 1). |
+| **Schooling** | Continua | Número de años de escolaridad promedio. |
