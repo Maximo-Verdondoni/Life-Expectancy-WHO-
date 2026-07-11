@@ -1,8 +1,8 @@
 ---
-title: "Actividad Final Evaluativa "
+title: "Actividad Final Evaluativa"
 subtitle: "Taller de Preprocesamiento de Datos - Universidad Austral - Rosario"
 author: 
-  - Sevilla Paz
+  - Sevilla, Paz
   - Verdondoni, Máximo
 date: today
 lang: es
@@ -54,12 +54,12 @@ Para extraer inferencias estadísticamente significativas, la investigación imp
 
 Bajo este diseño experimental, se omite de forma rigurosa la inclusión de la métrica continua original como variable predictora en la clasificación logística, previniendo la fuga de información (*data leakage*)
 
-# 1. Descripción General
+## 1. Descripción General
 
 A continuación, se detalla la estructura y definición de las variables predictoras y la variable respuesta presentes en el conjunto de datos para la construcción de los modelos.
 
 |  |  |  |
-|----|----|----|
+|------------------------|------------------------|------------------------|
 | **Variable** | **Tipo de Dato** | **Descripción** |
 | **Country** | Categórica | Nombre del país. |
 | **Status** | Categórica | Clasificación del país como Desarrollado (*Developed*) o en Vías de Desarrollo (*Developing*). |
@@ -92,7 +92,7 @@ df_2015_raw <- df_full |> filter(Year == 2015)
 colSums(is.na(df_2015_raw))
 ```
 
--    **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
+-   **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
 
 ```{r}
 df_imp <- df_full |>
@@ -125,3 +125,207 @@ df_clean <- df_2015 |>
 # Verificamos que ya no existan valores nulos
 colSums(is.na(df_clean))
 ```
+
+-   Recodificamos `Status` a factor y creamos la variable respuesta binaria `esperanza_alta` a partir de la mediana de la esperanza de vida
+
+```{r}
+# Recodificación + variable derivada
+df_clean <- df_clean |>
+  mutate(
+    Status = factor(Status),
+    esperanza_alta = factor(
+      if_else(`Life expectancy` >= median(`Life expectancy`), "Alta", "Baja"),
+      levels = c("Baja", "Alta")
+    )
+  )
+```
+
+-   **Detección y Tratamiento de Valores Atípicos:** Analizamos los atípicos univariados con la regla del rango intercuartílico (1.5·IQR) sobre las variables estandarizadas. El conteo revela dos patrones distintos. Por un lado, variables con fuerte asimetría a derecha (`HIV/AIDS`, `Measles`, `infant deaths`, `under-five deaths`, `GDP`, `percentage expenditure`), donde los valores extremos corresponden a países en situaciones reales y se abordarán mediante transformaciones logarítmicas en la etapa de modelado. Por otro, coberturas de inmunización acotadas en torno al 99% (`Polio`, `Hepatitis B`, `Diphtheria`), cuyos atípicos aparecen en la cola inferior —países con baja cobertura— y no responden a asimetría a derecha, por lo que se conservan sin transformar. En ambos casos, dado que cada observación es un país real, optamos por **no eliminar ni recortar** los valores atípicos: hacerlo descartaría información sustantiva e introduciría un sesgo de selección. El impacto sobre el ajuste se evaluará más adelante con los diagnósticos de influencia (distancia de Cook y *leverage*).
+
+```{r}
+# --- Detección de atípicos univariados (regla IQR) ---
+resumen_atipicos <- df_clean |>
+  dplyr::select(where(is.numeric)) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "valor") |>
+  group_by(variable) |>
+  summarise(
+    n_atipicos = sum(
+      valor < quantile(valor, .25) - 1.5 * IQR(valor) |
+      valor > quantile(valor, .75) + 1.5 * IQR(valor)
+    ),
+    .groups = "drop"
+  ) |>
+  arrange(desc(n_atipicos))
+
+resumen_atipicos
+```
+
+```{r}
+# Boxplots estandarizados (z-score) para comparar todas las variables en una escala común
+df_clean |>
+  dplyr::select(where(is.numeric)) |>
+  mutate(across(everything(), ~ as.numeric(scale(.)))) |>
+  pivot_longer(everything(), names_to = "variable", values_to = "z") |>
+  ggplot(aes(x = reorder(variable, z, FUN = median), y = z)) +
+  geom_boxplot(outlier.color = "firebrick", outlier.alpha = 0.6) +
+  coord_flip() +
+  labs(title = "Distribución estandarizada por variable",
+       x = NULL, y = "Valor estandarizado (z)") +
+  theme_minimal()
+```
+
+## 3. Análisis Exploratorio
+
+El análisis exploratorio se orienta a los objetivos del estudio: entender cómo se distribuye la esperanza de vida y qué predictoras se asocian con ella, anticipando relaciones no lineales y problemas de multicolinealidad que condicionarán el modelado.
+
+### 3.1 Distribución de la variable respuesta
+
+Antes de modelar, examinamos la distribución de `Life expectancy`. La línea punteada marca la mediana, que es además el punto de corte con el que se definió la variable binaria `esperanza_alta`.
+
+```{r}
+#| fig-height: 4
+resumen_le <- df_clean |>
+  summarise(
+    min = min(`Life expectancy`),
+    mediana = median(`Life expectancy`),
+    media = mean(`Life expectancy`),
+    max = max(`Life expectancy`),
+    desvio = sd(`Life expectancy`)
+  )
+resumen_le
+
+ggplot(df_clean, aes(x = `Life expectancy`)) +
+  geom_histogram(aes(y = after_stat(density)),
+                 bins = 25, fill = "steelblue", color = "white", alpha = 0.7) +
+  geom_density(color = "firebrick", linewidth = 1) +
+  geom_vline(xintercept = median(df_clean$`Life expectancy`),
+             linetype = "dashed", color = "black") +
+  labs(title = "Distribución de la esperanza de vida (2015)",
+       x = "Esperanza de vida (años)", y = "Densidad") +
+  theme_minimal()
+```
+
+La esperanza de vida presenta una **distribución asimétrica a izquierda**, con la mayoría de los países concentrados entre 72 y 82 años y una cola inferior de países con valores marcadamente más bajos. La densidad sugiere además un patrón bimodal, coherente con la coexistencia de países desarrollados y en vías de desarrollo. La mediana (línea punteada) divide la muestra en dos grupos de tamaño equivalente, lo que valida el balanceo de la variable binaria `esperanza_alta`. Cabe señalar que no se transforma la variable respuesta: el supuesto de normalidad en regresión lineal recae sobre los residuos del modelo y no sobre la distribución marginal de la respuesta.
+
+### 3.2 Correlaciones y multicolinealidad
+
+Analizamos la matriz de correlaciones entre las variables numéricas para identificar predictoras fuertemente asociadas entre sí, un problema que puede distorsionar la estimación e interpretación de los coeficientes en la regresión lineal.
+
+```{r}
+#| fig-height: 8
+#| fig-width: 9
+library(ggcorrplot)
+
+mat_cor <- df_clean |>
+  dplyr::select(where(is.numeric)) |>
+  cor(use = "complete.obs")
+
+ggcorrplot(mat_cor,
+           type = "lower",        # solo triángulo inferior
+           lab = TRUE,            # números adentro
+           lab_size = 2.8,
+           colors = c("#3B7EB6", "white", "#D1493B"),
+           tl.cex = 10,           # tamaño etiquetas de variables
+           tl.srt = 90) +         # rota las de arriba para que no se pisen
+  labs(title = "Matriz de correlación entre variables numéricas")
+```
+
+```{r}
+# Calculamos la matriz
+matriz_correlacion <- df_clean |>
+  dplyr::select(where(is.numeric)) |>
+  cor(use = "pairwise.complete.obs") |>
+  round(2)
+
+# Usamos datatable en lugar de kable
+DT::datatable(matriz_correlacion, 
+              options = list(scrollX = TRUE, pageLength = 10),
+              caption = "Matriz de Correlación de Pearson")
+```
+
+La matriz de correlación permite identificar dos aspectos centrales de cara al modelado.
+
+En primer lugar, existen grupos de predictoras fuertemente asociadas entre sí, lo que anticipa problemas de multicolinealidad: \`infant deaths\` y \`under five deaths\` (r ≈ 0.99), las dos medidas de \`thinness\` (r ≈ 0.97), \`Income composition of resources\` y \`Schooling\` (r ≈ 0.92), y \`Hepatitis B\` con \`Diphtheria\` (r ≈ 0.92) dentro del bloque de inmunización. Cada uno de estos grupos aporta esencialmente la misma información, por lo que en la etapa de modelado se conservará una única predictora representativa de cada uno, apoyándose en el análisis de VIF y en los métodos de selección de variables.
+
+En segundo lugar, respecto de la variable respuesta, las asociaciones más fuertes son negativas con \`Adult Mortality\` (r ≈ −0.78) y con \`HIV/AIDS\` (r ≈ −0.61), y positivas con los indicadores de desarrollo humano \`Income composition of resources\` (r ≈ 0.87) y \`Schooling\` (r ≈ 0.79). Este patrón orienta las hipótesis del modelo hacia el desarrollo socioeconómico y la mortalidad como determinantes principales de la esperanza de vida, y será contrastado formalmente en la regresión lineal.
+
+### 3.3 Relación con las predictoras principales
+
+Visualizamos la esperanza de vida frente a las predictoras más correlacionadas para anticipar la forma de la relación y detectar posibles no linealidades.
+
+```{r}
+#| fig-height: 5
+df_clean |>
+  dplyr::select(`Life expectancy`, Schooling, `Adult Mortality`,
+                `Income composition of resources`, `HIV/AIDS`) |>
+  pivot_longer(-`Life expectancy`, names_to = "variable", values_to = "valor") |>
+  ggplot(aes(x = valor, y = `Life expectancy`)) +
+  geom_point(alpha = 0.5, color = "steelblue") +
+  geom_smooth(method = "loess", se = FALSE, color = "firebrick") +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(title = "Esperanza de vida vs. predictoras principales",
+       x = NULL, y = "Esperanza de vida (años)") +
+  theme_minimal()
+```
+
+Los gráficos revelan formas de relación heterogéneas.
+
+-   `Income_composition_of_resources` presenta una relación positiva marcadamente lineal,
+
+-   `Adult_Mortality` una relación negativa aproximadamente lineal en su tramo principal.
+
+-   En cambio, `HIV/AIDS` exhibe un patrón fuertemente no lineal: la esperanza de vida cae de forma abrupta ante incrementos iniciales y luego se estabiliza, lo que sugiere una transformación logarítmica para linealizar la relación.
+
+-   `Schooling` muestra una forma sigmoidea con una zona central de crecimiento pronunciado. Estas observaciones fundamentan la exploración de transformaciones (en particular sobre `HIV/AIDS`) y la eventual inclusión de términos no lineales en la etapa de modelado.
+
+## 4. Modelo de Regresión Lineal
+
+Antes de empezar con el modelado, arreglamos los nombres de las columnas para simplificar el codigo:
+
+```{r}
+library(janitor)
+df_clean <- df_clean |> clean_names()
+names(df_clean)   # mirá cómo quedaron
+```
+
+Ajustamos un modelo de regresión lineal múltiple para explicar la esperanza de vida. Partimos de un modelo con todas las predictoras disponibles y evaluamos la multicolinealidad mediante el factor de inflación de la varianza (VIF), a fin de depurar las variables redundantes detectadas en el análisis exploratorio antes de aplicar la selección de variables
+
+```{r}
+# Data para la lineal: fuera el identificador (country) y la binaria derivada (leakage)
+df_lin <- df_clean |> dplyr::select(-country, -esperanza_alta)
+
+# Modelo full con todas las predictoras
+modelo_full <- lm(life_expectancy ~ ., data = df_lin)
+summary(modelo_full)
+```
+
+```{r}
+# VIF: multicolinealidad
+library(car)
+sort(vif(modelo_full), decreasing = TRUE)
+```
+
+El análisis de VIF confirma la multicolinealidad severa anticipada en la exploración: `infant_deaths` y `under_five_deaths` presentan valores extremos (VIF \> 130), al igual que las dos medidas de `thinness` (VIF ≈ 21). Dado que cada par mide esencialmente el mismo fenómeno, se elimina una variable de cada uno —conservando la de mayor asociación con la respuesta—, reajustando el modelo y verificando que los VIF resultantes desciendan a niveles aceptables.
+
+```{r}
+# Sacamos una variable de cada par redundante (la menos correlacionada con la respuesta)
+df_lin <- df_lin |>
+  dplyr::select(-infant_deaths, -thinness_5_9_years)
+
+# Re-ajustamos y volvemos a mirar VIF
+modelo_v2 <- lm(life_expectancy ~ ., data = df_lin)
+sort(vif(modelo_v2), decreasing = TRUE)
+```
+
+Tras eliminar `infant_deaths` y `thinness_5_9_years`, el reajuste muestra que todos los VIF descienden por debajo de 10. El valor más alto corresponde a `income_composition_of_resources` (VIF ≈ 9.9), que se conserva por ser la predictora más fuertemente asociada a la respuesta y ubicarse dentro del umbral aceptable. Se considera así resuelta la multicolinealidad y se procede a la selección de variables.
+
+```{r}
+library(MASS)
+
+modelo_step <- stepAIC(modelo_v2, direction = "both", trace = TRUE)
+summary(modelo_step)
+```
+
+La selección paso a paso por criterio AIC (dirección *both*) redujo el modelo de 14 a 5 predictoras, descartando variables redundantes o de bajo aporte como `gdp`, `schooling` y `percentage_expenditure`.
+
+El modelo resultante retiene `adult_mortality`, `hepatitis_b`, `hiv_aids`, `thinness_1_19_years` e `income_composition_of_resources`, todas estadísticamente significativas (p \< 0.05). Alcanza un R² ajustado de 0.863, explicando el 86% de la variabilidad de la esperanza de vida con un conjunto reducido de variables, lo que evidencia un buen equilibrio entre ajuste y parsimonia. Como método alternativo de selección podría emplearse la regularización LASSO (`glmnet`), que penaliza los coeficientes y realiza selección de forma simultánea.
