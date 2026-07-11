@@ -36,7 +36,8 @@ library(broom)
 ```{r}
 path <- "C:\\Users\\maxim\\Documents\\Austral\\3ro\\1C\\Taller Procesamiento Datos\\Final\\Life Expectancy Data.csv"
 
-df_raw <- read_csv(path, col_names = TRUE)
+df_full <- read_csv(path, col_names = TRUE, show_col_types = FALSE) |> 
+  rename_with(trimws)
 ```
 
 # Introducción
@@ -54,14 +55,6 @@ Para extraer inferencias estadísticamente significativas, la investigación imp
 Bajo este diseño experimental, se omite de forma rigurosa la inclusión de la métrica continua original como variable predictora en la clasificación logística, previniendo la fuga de información (*data leakage*)
 
 # 1. Descripción General
-
-```{r}
-# Carga, limpieza de nombres de columnas y filtrado transversal
-df_2015 <- df_raw |>
-  rename_with(trimws) |>       # Elimina espacios al inicio y final de los nombres
-  filter(Year == 2015) |>       # Aislamos el corte transversal
-  dplyr::select(-Year)
-```
 
 A continuación, se detalla la estructura y definición de las variables predictoras y la variable respuesta presentes en el conjunto de datos para la construcción de los modelos.
 
@@ -89,3 +82,46 @@ A continuación, se detalla la estructura y definición de las variables predict
 | **thinness 5-9 years** | Continua | Prevalencia de delgadez en niños de 5 a 9 años (%). |
 | **Income composition of resources** | Continua | Índice de Desarrollo Humano en términos de composición de ingresos (rango de 0 a 1). |
 | **Schooling** | Continua | Número de años de escolaridad promedio. |
+
+## 2. Pre-Procesamiento
+
+Para definir la estrategia de preprocesamiento, primero generamos un corte transversal preliminar del año 2015 para diagnosticar la cantidad de valores faltantes por columna:
+
+```{r}
+df_2015_raw <- df_full |> filter(Year == 2015)
+colSums(is.na(df_2015_raw))
+```
+
+-    **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
+
+```{r}
+df_imp <- df_full |>
+  arrange(Country, Year) |>
+  group_by(Country) |>
+  fill(everything(), .direction = "down") |>  # arrastra el último valor válido hacia adelante
+  fill(everything(), .direction = "up") |>    # red de seguridad inicial
+  ungroup()
+
+# Recién ahora filtramos a 2015 de forma definitiva
+df_2015 <- df_imp |> filter(Year == 2015)
+```
+
+-   **Eliminación de Variables Críticas:** Las variables `Alcohol` y `Total expenditure` presentaron un déficit crítico de datos en su origen. Por otro lado, la variable `Population` mantiene 40 residuos sobre \~183 (aprox. 22%). Imputar casi un cuarto de una columna con una medida de tendencia central introduciría un sesgo severo, sumado a que es una predictora débil. Decidimos descartar estas tres columnas, junto con la variable `Year` (que pasó a ser una constante tras el filtrado)
+
+```{r}
+df_2015 <- df_2015 |>
+  dplyr::select(-Alcohol, -`Total expenditure`, -Population, -Year)
+```
+
+-   **Imputación Residual:** Para los pocos NaNs que quedaron pendientes (países sin ningún historial en la ventana de 15 años), optamos por imputarlos con la mediana agrupada por `Status`. Esto respeta las asimetrías y diferencias estructurales entre países desarrollados y en vías de desarrollo
+
+```{r}
+df_clean <- df_2015 |>
+  group_by(Status) |>
+  mutate(across(where(is.numeric),
+                ~ ifelse(is.na(.), median(., na.rm = TRUE), .))) |>
+  ungroup()
+
+# Verificamos que ya no existan valores nulos
+colSums(is.na(df_clean))
+```
