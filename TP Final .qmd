@@ -8,6 +8,8 @@ date: today
 lang: es
 toc: true
 fig-align: center
+fig-width: 12     # Ancho por defecto (en pulgadas)
+fig-height: 8    # Alto por defecto
 number-sections: true
 code-line-numbers: true
 format: 
@@ -22,16 +24,26 @@ knitr:
   opts_chunk: 
     message: false
 execute: 
-  echo: false
+  echo: true
 ---
 
 ```{r}
-library(tidyverse)
-library(ggplot2)
-library(car)
-library(MASS)
-library(broom)
-library(here)
+#| warning: false
+#| message: false
+
+library(tidyverse) # Manipulación de datos (dplyr, mutate, filter) y lectura (readr)
+library(ggplot2)   # Visualizaciones, histogramas, scatterplots y boxplots
+library(car)       # Diagnóstico de modelos lineales: cálculo del VIF para multicolinealidad
+library(MASS)      # Selección de variables con stepAIC() y evaluación de transformación con boxCox()
+library(broom)     # Convierte salidas de modelos estadísticos en dataframes ordenados (tibbles)
+library(here)      # Manejo de rutas de archivos relativas (para evitar problemas de directorios)
+library(janitor)   # Limpieza de nombres de columnas con clean_names() (pasa todo a minúsculas y guiones bajos)
+library(sandwich)  # Estimación de errores estándar robustos (tipo HC3) para heterocedasticidad
+library(lmtest)    # Test de Breusch-Pagan (bptest) y coeftest() para aplicar los errores robustos
+library(caret)     # Herramientas de machine learning: usada para la confusionMatrix() del modelo logístico
+library(pROC)      # Creación de la curva ROC y cálculo del AUC para evaluar la regresión logística
+library(nortest)   # Pruebas adicionales de normalidad: test de Anderson-Darling (ad.test)
+library(ggcorrplot)   # Plot de correlacion
 ```
 
 ```{r}
@@ -45,17 +57,17 @@ df_full <- read_csv(path, col_names = TRUE, show_col_types = FALSE) |>
 
 A pesar de la extensa literatura empírica orientada a comprender los factores que determinan la esperanza de vida a nivel global, gran parte de las investigaciones previas se han limitado al análisis aislado de variables demográficas y de ingresos. Históricamente, estas aproximaciones han omitido el impacto crítico de métricas sanitarias como la inmunización y el desarrollo humano integral. En este contexto, el presente trabajo busca aportar evidencia robusta mediante un **análisis centrado exclusivamente en el año 2015**, utilizando un conjunto de datos consolidado a partir de los registros del Global Health Observatory (GHO) de la Organización Mundial de la Salud (OMS) y las Naciones Unidas. Al enfocar el estudio en este período específico, se elimina el sesgo de autocorrelación temporal permitiendo capturar una radiografía nítida y estabilizada de los determinantes de la longevidad.
 
-El corpus de datos estructura sus variables predictoras en cuatro categorías fundamentales: factores de inmunización (incluyendo la cobertura contra la Hepatitis B, la Polio y la Difteria), de mortalidad, económicos y sociales. Esta granularidad ofrece una base empírica sólida para identificar qué variables específicas impactan negativamente en la esperanza de vida, proveyendo un marco analítico de alto rigor para orientar políticas de salud pública.
+El corpus de datos estructura sus variables predictoras en cuatro categorías fundamentales: factores de inmunización (incluyendo la cobertura contra la Hepatitis B, la Polio y la Difteria), de mortalidad, económicos y sociales. Esta granularidad ofrece una base empírica sólida para identificar qué variables específicas impactan negativamente en la esperanza de vida.
 
 Para extraer inferencias estadísticamente significativas, la investigación implementa una estrategia de modelado dual. Ambos abordajes comparten estrictamente el mismo espacio de características garantizando que ambos modelos relaten la misma dinámica subyacente:
 
-- **Modelo de Regresión Lineal Múltiple:** Diseñado para predecir la variable respuesta cuantitativa en su escala continua original (`Life.expectancy`). Este enfoque permitirá cuantificar la magnitud y la dirección del impacto aislado que cada predictor ejerce sobre la expectativa de vida esperada en años.
+-   **Modelo de Regresión Lineal Múltiple:** Diseñado para predecir la variable respuesta cuantitativa en su escala continua original (`Life Expectancy`). Este enfoque permitirá cuantificar la magnitud y la dirección del impacto aislado que cada predictor ejerce sobre la expectativa de vida esperada en años.
 
-- **Modelo de Regresión Logística:** Orientado a resolver un problema de clasificación binaria derivado de la variable objetivo. Para este modelo, la esperanza de vida se transforma en una variable categórica dicotómica (*esperanza_alta* y *esperanza_baja*). El criterio de partición principal se establece en la mediana de la distribución muestral de 2015; esta decisión metodológica garantiza un balanceo equitativo de las clases, optimizando la convergencia del entrenamiento y la interpretabilidad de la métrica AUC. A modo de análisis de robustez, se contrastarán estos resultados iterando la partición bajo un umbral de 70 años, valor utilizado como estándar de desarrollo por la OMS.
+-   **Modelo de Regresión Logística:** Orientado a resolver un problema de clasificación binaria derivado de la variable objetivo. Para este modelo, la esperanza de vida se transforma en una variable categórica dicotómica (*esperanza_alta* y *esperanza_baja*). El criterio de partición principal se establece en la mediana de la distribución muestral de 2015; esta decisión metodológica garantiza un balanceo equitativo de las clases, optimizando la convergencia del entrenamiento y la interpretabilidad de la métrica AUC. A modo de análisis de robustez, se contrastarán estos resultados iterando la partición bajo un umbral de 70 años, valor utilizado como estándar de desarrollo por la OMS.
 
 Bajo este diseño experimental, se omite de forma rigurosa la inclusión de la métrica continua original como variable predictora en la clasificación logística, previniendo la fuga de información (*data leakage*)
 
-## 1. Descripción General
+# Descripción General
 
 A continuación, se detalla la estructura y definición de las variables predictoras y la variable respuesta presentes en el conjunto de datos para la construcción de los modelos.
 
@@ -84,7 +96,7 @@ A continuación, se detalla la estructura y definición de las variables predict
 | **Income composition of resources** | Continua | Índice de Desarrollo Humano en términos de composición de ingresos (rango de 0 a 1). |
 | **Schooling** | Continua | Número de años de escolaridad promedio. |
 
-## 2. Pre-Procesamiento
+# Pre-Procesamiento
 
 Para definir la estrategia de preprocesamiento, primero generamos un corte transversal preliminar del año 2015 para diagnosticar la cantidad de valores faltantes por columna:
 
@@ -93,7 +105,7 @@ df_2015_raw <- df_full |> filter(Year == 2015)
 colSums(is.na(df_2015_raw))
 ```
 
-- **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
+-   **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
 
 ```{r}
 df_imp <- df_full |>
@@ -107,14 +119,14 @@ df_imp <- df_full |>
 df_2015 <- df_imp |> filter(Year == 2015)
 ```
 
-- **Eliminación de Variables Críticas:** Las variables `Alcohol` y `Total expenditure` presentaron un déficit crítico de datos en su origen. Por otro lado, la variable `Population` mantiene 40 residuos sobre \~183 (aprox. 22%). Imputar casi un cuarto de una columna con una medida de tendencia central introduciría un sesgo severo, sumado a que es una predictora débil. Decidimos descartar estas tres columnas, junto con la variable `Year` (que pasó a ser una constante tras el filtrado)
+-   **Eliminación de Variables Críticas:** En el corte crudo de 2015, `Alcohol` y `Total expenditure` estaban ausentes en casi la totalidad de los países (\~97-99%): la fuente directamente no reportó esas variables para el último año. Si bien el LOCF podría arrastrar el valor de años pasados, optamos por descartarlas en lugar de sostener una columna cuyo valor en el año de análisis proviene íntegramente de imputación. La variable `Population`, por su parte, mantiene 40 faltantes sin historial (\~22%), por lo que también se descarta, junto con `Year` (constante tras el filtrado).
 
 ```{r}
 df_2015 <- df_2015 |>
   dplyr::select(-Alcohol, -`Total expenditure`, -Population, -Year)
 ```
 
-- **Imputación Residual:** Para los pocos NaNs que quedaron pendientes (países sin ningún historial en la ventana de 15 años), optamos por imputarlos con la mediana agrupada por `Status`. Esto respeta las asimetrías y diferencias estructurales entre países desarrollados y en vías de desarrollo
+-   **Imputación Residual:** Para los pocos NaNs que quedaron pendientes (países sin ningún historial en la ventana de 15 años), optamos por imputarlos con la mediana agrupada por `Status`. Esto respeta las asimetrías y diferencias estructurales entre países desarrollados y en vías de desarrollo
 
 ```{r}
 df_clean <- df_2015 |>
@@ -127,7 +139,7 @@ df_clean <- df_2015 |>
 colSums(is.na(df_clean))
 ```
 
-- Recodificamos `Status` a factor y creamos la variable respuesta binaria `esperanza_alta` a partir de la mediana de la esperanza de vida
+-   Recodificamos `Status` a factor y creamos la variable respuesta binaria `esperanza_alta` a partir de la mediana de la esperanza de vida
 
 ```{r}
 # Recodificación + variable derivada
@@ -141,7 +153,7 @@ df_clean <- df_clean |>
   )
 ```
 
-- **Detección y Tratamiento de Valores Atípicos:** Analizamos los atípicos univariados con la regla del rango intercuartílico (1.5·IQR) sobre las variables estandarizadas. El conteo revela dos patrones distintos. Por un lado, variables con fuerte asimetría a derecha (`HIV/AIDS`, `Measles`, `infant deaths`, `under-five deaths`, `GDP`, `percentage expenditure`), donde los valores extremos corresponden a países en situaciones reales y se abordarán mediante transformaciones logarítmicas en la etapa de modelado. Por otro, coberturas de inmunización acotadas en torno al 99% (`Polio`, `Hepatitis B`, `Diphtheria`), cuyos atípicos aparecen en la cola inferior —países con baja cobertura— y no responden a asimetría a derecha, por lo que se conservan sin transformar. En ambos casos, dado que cada observación es un país real, optamos por **no eliminar ni recortar** los valores atípicos: hacerlo descartaría información sustantiva e introduciría un sesgo de selección. El impacto sobre el ajuste se evaluará más adelante con los diagnósticos de influencia (distancia de Cook y *leverage*).
+-   **Detección y Tratamiento de Valores Atípicos:** Analizamos los atípicos univariados con la regla del rango intercuartílico (1.5·IQR) sobre las variables estandarizadas. El conteo revela dos patrones distintos. Por un lado, variables con fuerte asimetría a derecha (`HIV/AIDS`, `Measles`, `infant deaths`, `under-five deaths`, `GDP`, `percentage expenditure`), donde los valores extremos corresponden a países en situaciones reales y se abordarán mediante transformaciones logarítmicas en la etapa de modelado. Por otro, coberturas de inmunización acotadas en torno al 99% (`Polio`, `Hepatitis B`, `Diphtheria`), cuyos atípicos aparecen en la cola inferior —países con baja cobertura— y no responden a asimetría a derecha, por lo que se conservan sin transformar. En ambos casos, dado que cada observación es un país real, optamos por **no eliminar ni recortar** los valores atípicos: hacerlo descartaría información sustantiva e introduciría un sesgo de selección. El impacto sobre el ajuste se evaluará más adelante con los diagnósticos de influencia (distancia de Cook y *leverage*).
 
 ```{r}
 # --- Detección de atípicos univariados (regla IQR) ---
@@ -175,11 +187,11 @@ df_clean |>
   theme_minimal()
 ```
 
-## 3. Análisis Exploratorio
+# Análisis Exploratorio
 
 El análisis exploratorio se orienta a los objetivos del estudio: entender cómo se distribuye la esperanza de vida y qué predictoras se asocian con ella, anticipando relaciones no lineales y problemas de multicolinealidad que condicionarán el modelado.
 
-### 3.1 Distribución de la variable respuesta
+## Distribución de la variable respuesta
 
 Antes de modelar, examinamos la distribución de `Life expectancy`. La línea punteada marca la mediana, que es además el punto de corte con el que se definió la variable binaria `esperanza_alta`.
 
@@ -208,14 +220,13 @@ ggplot(df_clean, aes(x = `Life expectancy`)) +
 
 La esperanza de vida presenta una **distribución asimétrica a izquierda**, con la mayoría de los países concentrados entre 72 y 82 años y una cola inferior de países con valores marcadamente más bajos. La densidad sugiere además un patrón bimodal, coherente con la coexistencia de países desarrollados y en vías de desarrollo. La mediana (línea punteada) divide la muestra en dos grupos de tamaño equivalente, lo que valida el balanceo de la variable binaria `esperanza_alta`. Cabe señalar que no se transforma la variable respuesta: el supuesto de normalidad en regresión lineal recae sobre los residuos del modelo y no sobre la distribución marginal de la respuesta.
 
-### 3.2 Correlaciones y multicolinealidad
+## Correlaciones y multicolinealidad
 
 Analizamos la matriz de correlaciones entre las variables numéricas para identificar predictoras fuertemente asociadas entre sí, un problema que puede distorsionar la estimación e interpretación de los coeficientes en la regresión lineal.
 
 ```{r}
 #| fig-height: 8
 #| fig-width: 9
-library(ggcorrplot)
 
 mat_cor <- df_clean |>
   dplyr::select(where(is.numeric)) |>
@@ -231,26 +242,15 @@ ggcorrplot(mat_cor,
   labs(title = "Matriz de correlación entre variables numéricas")
 ```
 
-```{r}
-# Calculamos la matriz
-matriz_correlacion <- df_clean |>
-  dplyr::select(where(is.numeric)) |>
-  cor(use = "pairwise.complete.obs") |>
-  round(2)
-
-# Usamos datatable en lugar de kable
-DT::datatable(matriz_correlacion, 
-              options = list(scrollX = TRUE, pageLength = 10),
-              caption = "Matriz de Correlación de Pearson")
-```
-
 La matriz de correlación permite identificar dos aspectos centrales de cara al modelado.
 
-En primer lugar, existen grupos de predictoras fuertemente asociadas entre sí, lo que anticipa problemas de multicolinealidad: \`infant deaths\` y \`under five deaths\` (r ≈ 0.99), las dos medidas de \`thinness\` (r ≈ 0.97), \`Income composition of resources\` y \`Schooling\` (r ≈ 0.92), y \`Hepatitis B\` con \`Diphtheria\` (r ≈ 0.92) dentro del bloque de inmunización. Cada uno de estos grupos aporta esencialmente la misma información, por lo que en la etapa de modelado se conservará una única predictora representativa de cada uno, apoyándose en el análisis de VIF y en los métodos de selección de variables.
+En primer lugar, existen grupos de predictoras fuertemente asociadas entre sí, lo que anticipa problemas de multicolinealidad: `infant deaths` y `under five deaths` **(r ≈ 0.99)**, las dos medidas de `thinness` **(r ≈ 0.97)**, `Income composition of resources` y `Schooling` **(r ≈ 0.92)**, y `Hepatitis B` con `Diphtheria` **(r ≈ 0.92)** dentro del bloque de inmunización. Cada uno de estos grupos aporta esencialmente la misma información, por lo que en la etapa de modelado se conservará una única predictora representativa de cada uno, apoyándose en el análisis de VIF y en los métodos de selección de variables.
 
-En segundo lugar, respecto de la variable respuesta, las asociaciones más fuertes son negativas con \`Adult Mortality\` (r ≈ −0.78) y con \`HIV/AIDS\` (r ≈ −0.61), y positivas con los indicadores de desarrollo humano \`Income composition of resources\` (r ≈ 0.87) y \`Schooling\` (r ≈ 0.79). Este patrón orienta las hipótesis del modelo hacia el desarrollo socioeconómico y la mortalidad como determinantes principales de la esperanza de vida, y será contrastado formalmente en la regresión lineal.
+En segundo lugar, respecto de la variable respuesta, las asociaciones más fuertes son negativas con `Adult Mortality` **(r ≈ −0.78)** y con `HIV/AIDS` **(r ≈ −0.61)**, y positivas con los indicadores de desarrollo humano `Income composition of resources` **(r ≈ 0.87)** y `Schooling` **(r ≈ 0.79)**.
 
-### 3.3 Relación con las predictoras principales
+Este patrón orienta las hipótesis del modelo hacia el desarrollo socioeconómico y la mortalidad como determinantes principales de la esperanza de vida, y será verificado formalmente en la regresión lineal.
+
+## Relación con las predictoras principales
 
 Visualizamos la esperanza de vida frente a las predictoras más correlacionadas para anticipar la forma de la relación y detectar posibles no linealidades.
 
@@ -271,28 +271,29 @@ df_clean |>
 
 Los gráficos revelan formas de relación heterogéneas.
 
-- `Income_composition_of_resources` presenta una relación positiva marcadamente lineal
+-   `Income_composition_of_resources` presenta una relación positiva marcadamente lineal
 
 ```{r}
 cor(df_clean$`Life expectancy`,df_clean$`Income composition of resources`)
 ```
 
-- `Adult_Mortality` una relación negativa aproximadamente lineal en su tramo principal.
+-   `Adult_Mortality` una relación negativa aproximadamente lineal en su tramo principal.
 
 ```{r}
 cor(df_clean$`Life expectancy`,df_clean$`Adult Mortality`)
 ```
 
-- En cambio, `HIV/AIDS` exhibe un patrón fuertemente no lineal: la esperanza de vida cae de forma abrupta ante incrementos iniciales y luego se estabiliza, lo que sugiere una transformación logarítmica para linealizar la relación.
+-   En cambio, `HIV/AIDS` exhibe un patrón fuertemente no lineal: la esperanza de vida cae de forma abrupta ante incrementos iniciales y luego se estabiliza, lo que sugiere una transformación logarítmica para linealizar la relación.
 
-- `Schooling` muestra una forma sigmoidea con una zona central de crecimiento pronunciado. Estas observaciones fundamentan la exploración de transformaciones (en particular sobre `HIV/AIDS`) y la eventual inclusión de términos no lineales en la etapa de modelado.
+-   `Schooling` muestra una forma sigmoidea con una zona central de crecimiento pronunciado.
 
-## 4. Modelo de Regresión Lineal
+-   Estas observaciones fundamentan la exploración de transformaciones (en particular sobre `HIV/AIDS`) y la eventual inclusión de términos no lineales en la etapa de modelado.
 
-Antes de empezar con el modelado, arreglamos los nombres de las columnas para simplificar el codigo:
+# Modelo de Regresión Lineal
+
+Antes de empezar con el modelado, arreglamos los nombres de las columnas para simplificar el código:
 
 ```{r}
-library(janitor)
 df_clean <- df_clean |> clean_names()
 names(df_clean) 
 ```
@@ -329,12 +330,224 @@ sort(vif(modelo_v2), decreasing = TRUE)
 Tras eliminar `infant_deaths` y `thinness_5_9_years`, el reajuste muestra que todos los VIF descienden por debajo de 10. El valor más alto corresponde a `income_composition_of_resources` (VIF ≈ 9.9), que se conserva por ser la predictora más fuertemente asociada a la respuesta y ubicarse dentro del umbral aceptable. Se considera así resuelta la multicolinealidad y se procede a la selección de variables.
 
 ```{r}
-library(MASS)
-
-modelo_step <- stepAIC(modelo_v2, direction = "both", trace = TRUE)
+modelo_step <- stepAIC(modelo_v2, direction = "both", trace = FALSE)
 summary(modelo_step)
+```
+
+```{r}
+confint(modelo_step)
 ```
 
 La selección paso a paso por criterio AIC (dirección *both*) redujo el modelo de 14 a 5 predictoras, descartando variables redundantes o de bajo aporte como `gdp`, `schooling` y `percentage_expenditure`.
 
 El modelo resultante retiene `adult_mortality`, `hepatitis_b`, `hiv_aids`, `thinness_1_19_years` e `income_composition_of_resources`, todas estadísticamente significativas (p \< 0.05). Alcanza un R² ajustado de 0.863, explicando el 86% de la variabilidad de la esperanza de vida con un conjunto reducido de variables, lo que evidencia un buen equilibrio entre ajuste y parsimonia. Como método alternativo de selección podría emplearse la regularización LASSO (`glmnet`), que penaliza los coeficientes y realiza selección de forma simultánea.
+
+**Modelo tras la selección de variables (previo al ajuste de supuestos):**
+
+$\widehat{\text{Life Expectancy}}=53.024-0.027(\text{Adult Mortality})+0.043(\text{Hepatitis B})-0.509(\text{HIV/AIDS})-0.150(\text{Thinness 1-19})+29.057(\text{Income Composition})$
+
+## Supuestos
+
+La libreria "performance" ofrece un plot con todos los gráficos para chequear supuestos y complementamos con los tests:
+
+```{r}
+library(performance)
+performance::check_model(modelo_step)
+```
+
+```{r}
+# Normalidad de residuos (Shapiro-Wilk)
+shapiro.test(residuals(modelo_step))
+```
+
+Los residuos NO son normales
+
+```{r}
+# Homocedasticidad (Breusch-Pagan)
+library(lmtest)
+bptest(modelo_step)
+```
+
+hay heterocedasticidad.
+
+Transformamos HIV/AIDS con log para resolver la no linealidad con la variable respuesta:
+
+```{r}
+# 1) Verificar que hiv_aids no tenga ceros (para poder aplicar log)
+min(df_lin$hiv_aids)   # en este dataset el piso es 0.1, así que log() es seguro
+
+# 2) Modelo con hiv_aids transformada, motivado por la no linealidad del EDA
+df_lin <- df_lin |> mutate(log_hiv_aids = log(hiv_aids))
+
+modelo_log <- lm(life_expectancy ~ adult_mortality + hepatitis_b + log_hiv_aids +
+                   thinness_1_19_years + income_composition_of_resources,
+                 data = df_lin)
+
+summary(modelo_log)
+
+# 3) Re-chequeo de supuestos
+shapiro.test(residuals(modelo_log))   # normalidad
+bptest(modelo_log)               # homocedasticidad
+```
+
+```{r}
+performance::check_model(modelo_log)
+```
+
+```{r}
+boxCox(modelo_step)   # si el pico de lambda está lejos de 1, la respuesta pide transformación
+```
+
+Motivados por la relación no lineal detectada en la exploración, transformamos `hiv_aids` mediante logaritmo. El nuevo modelo mejora el ajuste (R² ajustado = 0.879) y satisface el supuesto de normalidad de los residuos (Anderson-Darling, p = 0.071).
+
+Persiste una heterocedasticidad leve (Breusch-Pagan, p = 0.010). El análisis de Box-Cox sugiere un λ cercano a 1.7, pero transformar la respuesta a una potencia fraccionaria sacrificaría la interpretabilidad a cambio de una mejora marginal, por lo que se conserva la respuesta en su escala original. Para obtener inferencia válida ante la heterocedasticidad, se estiman los coeficientes con errores estándar robustos (HC3), verificando que las asociaciones principales se mantienen significativas.
+
+La independencia de los errores se considera satisfecha por el diseño de corte transversal (un único año), que elimina la estructura temporal de panel.
+
+```{r}
+coeftest(modelo_log, vcov = vcovHC(modelo_log, type = "HC3"))
+```
+
+**Modelo lineal final:**
+
+$\widehat{\text{Life Expectancy}}=53.191-0.023(\text{Adult Mortality})+0.033(\text{Hepatitis B})-1.434\,\log(\text{HIV/AIDS})-0.152(\text{Thinness 1-19})+25.514(\text{Income Composition})$
+
+## Interpretación del modelo lineal final
+
+El modelo final explica el 87.9% de la variabilidad de la esperanza de vida (R² ajustado = 0.879). Manteniendo constantes las demás variables, cada coeficiente se interpreta como:
+
+-   **Income composition of resources:** es el predictor de mayor peso. Al ir de 0 a 1, la variable se asocia con un aumento de \~25.5 años en la esperanza de vida; en términos prácticos, un incremento de 0.1 en el índice se asocia con \~2.55 años más. Refleja que el desarrollo humano (educación, ingreso, recursos) es el determinante central.
+
+-   **Adult mortality:** por cada muerte adulta adicional (por cada 1000 personas de 15 a 60 años), la esperanza de vida disminuye \~0.023 años. Su efecto acumulado es grande porque la variable toma valores altos: pasar de 50 a 250 muertes implica una caída de \~4.6 años.
+
+-   **log(HIV/AIDS):** la relación con el VIH es logarítmica. Un aumento del 1% en la tasa de HIV/AIDS se asocia con una disminución aproximada de 0.014 años (≈ −1.434/100). El impacto es fuerte en tasas bajas y se atenúa en tasas altas, capturando la caída abrupta observada en la exploración.
+
+-   **Hepatitis B:** cada punto porcentual adicional de cobertura de vacunación se asocia con \~0.033 años más de esperanza de vida, reflejando el efecto protector de la inmunización.
+
+-   **Thinness 1-19 años:** cada punto porcentual adicional de prevalencia de delgadez en jóvenes se asocia con una disminución de \~0.15 años, actuando como indicador de desnutrición y condiciones de salud precarias.
+
+En síntesis, la esperanza de vida está determinada principalmente por el desarrollo socioeconómico (efecto positivo dominante) y por la mortalidad adulta y la carga de enfermedad (efectos negativos), en línea con las hipótesis planteadas en la exploración.
+
+# Regresión Logística
+
+Modelamos la probabilidad de que un país presente una esperanza de vida alta (por encima de la mediana), utilizando la variable binaria `esperanza_alta`. Se excluye `life_expectancy` de las predictoras, ya que la respuesta se deriva de ella. Partimos de un modelo con todas las predictoras y aplicamos selección por AIC, de forma análoga al modelo lineal.
+
+```{r}
+# Datos para la logística
+df_log <- df_clean |>
+  mutate(log_hiv_aids = log(hiv_aids)) |>
+  dplyr::select(-country, -life_expectancy, -hiv_aids,
+                -infant_deaths, -thinness_5_9_years)
+
+# Modelo full y selección por AIC
+log_full <- glm(esperanza_alta ~ ., data = df_log, family = binomial)
+
+log_step <- stepAIC(log_full, direction = "both", trace = FALSE)
+summary(log_step)
+```
+
+## Interpretación en odds ratios y capacidad predictiva
+
+```{r}
+# Odds ratios + intervalos de confianza
+exp(cbind(OR = coef(log_step), confint(log_step)))
+```
+
+```{r}
+# Probabilidades predichas y clasificación con umbral 0.5
+prob_pred <- predict(log_step, type = "response")
+clase_pred <- factor(ifelse(prob_pred >= 0.5, "Alta", "Baja"),
+                     levels = c("Baja", "Alta"))
+
+# Matriz de confusión
+confusionMatrix(clase_pred, df_log$esperanza_alta, positive = "Alta")
+```
+
+```{r}
+#| fig-height: 5
+# Curva ROC + AUC
+roc_obj <- roc(df_log$esperanza_alta, prob_pred, levels = c("Baja", "Alta"))
+auc(roc_obj)
+
+plot(roc_obj, col = "firebrick", lwd = 2,
+     main = "Curva ROC - Regresión logística")
+```
+
+El modelo logístico final retiene tres predictoras —`adult_mortality`, `polio` e `income_composition_of_resources`—, de las cuales las dos vinculadas al desarrollo y la mortalidad coinciden con el modelo lineal, reforzando la coherencia entre ambos análisis.
+
+Los coeficientes se interpretan como *odds ratios*:
+
+-   **Income composition of resources** presenta un OR extremadamente alto: dado que la variable varía entre 0 y 1, su efecto sobre las chances de pertenecer al grupo de esperanza de vida alta es muy fuerte. Interpretado por incrementos de 0.1, cada aumento de una décima multiplica de forma sustancial las chances.
+-   **Adult mortality** (OR ≈ 0.976): cada muerte adulta adicional por cada 1000 habitantes reduce las chances de esperanza alta en un \~2.4%, manteniendo lo demás constante.
+-   **Polio** (OR ≈ 1.045): cada punto porcentual adicional de cobertura de vacunación aumenta las chances en un \~4.5%, aunque su significancia es marginal (p ≈ 0.06).
+
+**Capacidad predictiva.** Con umbral de 0.5, el modelo alcanza una exactitud (*accuracy*) del 90.7% (IC 95%: 85.5%–94.5%), muy por encima de la tasa de no-información (50.3%). La sensibilidad (0.924) y la especificidad (0.890) son elevadas y equilibradas, indicando buen desempeño en ambas clases, y el índice Kappa (0.81) confirma una concordancia muy buena. La curva ROC arroja un AUC de 0.97, evidenciando una capacidad de discriminación excelente.
+
+Cabe señalar que la evaluación se realizó sobre los mismos datos de entrenamiento, por lo que las métricas son optimistas; una validación cruzada o una partición train/test sería deseable para estimar la generalización, aunque el tamaño muestral reducido (183 países) limita esa estrategia.
+
+## Análisis de Robustez (Umbral OMS: 70 años)
+
+Para validar que los hallazgos del modelo logístico no son un artefacto de haber particionado la muestra en la mediana estadística, se iteró el entrenamiento utilizando un umbral de desarrollo estándar en salud pública: 70 años de esperanza de vida al nacer.
+
+```{r}
+#| label: logistica-robustez
+
+# 1. Armamos el nuevo dataset con el corte en 70 años
+df_log_70 <- df_clean |>
+  mutate(
+    esperanza_alta_70 = factor(
+      if_else(life_expectancy > 70, "Alta", "Baja"),
+      levels = c("Baja", "Alta")
+    ),
+    log_hiv_aids = log(hiv_aids)
+  ) |>
+  dplyr::select(-country, -life_expectancy, -hiv_aids,
+                -infant_deaths, -thinness_5_9_years, -esperanza_alta)
+
+# 2. Modelo full y selección por AIC
+log_full_70 <- glm(esperanza_alta_70 ~ ., data = df_log_70, family = binomial)
+log_step_70 <- stepAIC(log_full_70, direction = "both", trace = FALSE)
+
+# Vemos qué variables sobrevivieron
+summary(log_step_70)
+
+# 3. Predicciones y Matriz de confusión
+prob_pred_70 <- predict(log_step_70, type = "response")
+clase_pred_70 <- factor(ifelse(prob_pred_70 >= 0.5, "Alta", "Baja"),
+                        levels = c("Baja", "Alta"))
+
+confusionMatrix(clase_pred_70, df_log_70$esperanza_alta_70, positive = "Alta")
+
+# 4. Curva ROC y AUC
+roc_obj_70 <- roc(df_log_70$esperanza_alta_70, prob_pred_70, levels = c("Baja", "Alta"))
+auc(roc_obj_70)
+
+plot(roc_obj_70, col = "steelblue", lwd = 2,
+     main = "Curva ROC - Modelo robustez (Corte 70 años)")
+```
+
+Al aplicar el mismo proceso de selección de variables (`stepAIC`), el modelo final retuvo nuevamente a `adult_mortality` y `income_composition_of_resources` como predictores principales altamente significativos, sustituyendo únicamente a \`polio\` por \`diphtheria\`, ambas pertenecientes al bloque de cobertura de inmunización (r ≈ 0.66), por lo que aportan información sanitaria de naturaleza similar.
+
+Las métricas de desempeño sobre este nuevo corte exhibieron una mejora sustancial. La exactitud global ascendió al 95.6% (IC 95%: 91.5% - 98.0%) y el área bajo la curva (AUC) alcanzó un valor de 0.991.
+
+Esta coherencia estructural entre ambos modelos logísticos confirma la robustez del análisis: independientemente de dónde se trace la línea de corte para definir una "alta" esperanza de vida, el desarrollo humano integral y la tasa de mortalidad adulta emergen como los determinantes universales que separan a las naciones.
+
+# Síntesis y Limitaciones
+
+## Síntesis de resultados
+
+A partir de un corte transversal de 183 países (año 2015), se modeló la esperanza de vida mediante regresión lineal y logística, obteniendo conclusiones consistentes entre ambos enfoques:
+
+-   **El desarrollo humano es el determinante central.** `Income_composition_of_resources` fue la variable de mayor peso en ambos modelos: explica la mayor parte de la variabilidad en la regresión lineal y es el principal discriminador entre países de esperanza de vida alta y baja en la logística.
+-   **La mortalidad adulta y la carga de enfermedad reducen la esperanza de vida.** `Adult_mortality` y `HIV/AIDS` (esta última con relación logarítmica) mostraron efectos negativos robustos.
+-   **La inmunización tiene un efecto protector.** La cobertura de vacunación (`Hepatitis_B`, `Polio`) se asoció positivamente con mayor esperanza de vida.
+-   **Buen desempeño global.** El modelo lineal final alcanzó un R² ajustado de 0.879, y el logístico una exactitud del 90.7% con un AUC de 0.969.
+
+## Limitaciones
+
+-   **Corte transversal de un solo año.** Filtrar a 2015 garantizó la independencia de las observaciones, pero descarta la dimensión temporal: no se capturan tendencias ni efectos rezagados. Las conclusiones son válidas para ese año y no necesariamente extrapolables.
+-   **Asociación, no causalidad.** Los modelos identifican asociaciones, no relaciones causales. Factores no observados (sistema de salud, conflictos, geografía) podrían explicar parte de los efectos.
+-   **Imputación de datos faltantes.** Variables como `GDP` requirieron imputación (LOCF y mediana por grupo), lo que introduce cierta incertidumbre; además se descartaron `Population`, `Alcohol` y `Total_expenditure` por déficit de datos.
+-   **Evaluación in-sample.** Las métricas predictivas se calcularon sobre los datos de entrenamiento, por lo que son optimistas. El tamaño muestral reducido (183 países) dificulta una partición train/test robusta.
+-   **Heterocedasticidad residual.** Persistió una heterocedasticidad leve en el modelo lineal, abordada mediante errores estándar robustos (HC3) para garantizar inferencia válida.
+-   **Unidad de análisis país.** Cada país pesa igual sin ponderar por población, lo que da el mismo peso a países muy distintos en tamaño.
