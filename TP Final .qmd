@@ -356,11 +356,11 @@ performance::check_model(modelo_step)
 ```
 
 ```{r}
-# Normalidad de residuos (Shapiro-Wilk)
-shapiro.test(residuals(modelo_step))
+# Normalidad de residuos (Anderson-Darling)
+ad.test(residuals(modelo_step))
 ```
 
-Los residuos NO son normales
+Los residuos NO son normales.
 
 ```{r}
 # Homocedasticidad (Breusch-Pagan)
@@ -368,7 +368,33 @@ library(lmtest)
 bptest(modelo_step)
 ```
 
-hay heterocedasticidad.
+Existe heterocedasticidad.
+
+```{r}
+# Análisis de observaciones influyentes (Distancia de Cook y Residuos Studentizados)
+
+# 1. Residuos Studentizados (Buscando outliers atípicos en y)
+residuos_stud <- rstudent(modelo_step)
+outliers_y <- df_lin[abs(residuos_stud) > 3, ]
+cat("Cantidad de países con residuos studentizados > |3|:", nrow(outliers_y), "\n")
+
+# 2. Distancia de Cook (Buscando observaciones que cambian los coeficientes)
+distancia_cook <- cooks.distance(modelo_step)
+n <- nrow(df_lin)
+umbral_cook <- 4 / n
+
+influyentes <- df_lin[distancia_cook > umbral_cook, ]
+cat("Cantidad de países influyentes (Cook > 4/n):", nrow(influyentes), "\n")
+
+# Gráfico clásico de Distancia de Cook
+plot(modelo_step, 4, main = "Distancia de Cook por observación")
+abline(h = umbral_cook, col = "firebrick", lty = 2)
+cat("Máxima distancia de Cook:", round(max(distancia_cook), 3), "\n")
+```
+
+El diagnóstico formal de observaciones atípicas e influyentes reveló que únicamente 4 países presentan residuos studentizados mayores a $|3|$, lo que indica que el modelo logra predecir con gran precisión para el 98% de la muestra. Por su parte, el análisis mediante la Distancia de Cook detectó 19 países (aprox. 10%) que superan el estricto umbral teórico de $4/n$.
+
+El diagnóstico de influencia confirma que ninguna observación domina el ajuste: la máxima Distancia de Cook es 0.256, muy por debajo del umbral crítico de 1. Si bien 19 países superan el umbral más laxo de 4/n, sus valores corresponden a estadísticas oficiales de la OMS sin errores de magnitud evidentes, y reflejan dinámicas sanitarias extremas pero reales. Por lo tanto, se conservan todas las observaciones para no introducir un sesgo de selección.
 
 Transformamos HIV/AIDS con log para resolver la no linealidad con la variable respuesta:
 
@@ -386,7 +412,7 @@ modelo_log <- lm(life_expectancy ~ adult_mortality + hepatitis_b + log_hiv_aids 
 summary(modelo_log)
 
 # 3) Re-chequeo de supuestos
-shapiro.test(residuals(modelo_log))   # normalidad
+ad.test(residuals(modelo_log))  # normalidad
 bptest(modelo_log)               # homocedasticidad
 ```
 
@@ -427,6 +453,8 @@ El modelo final explica el 87.9% de la variabilidad de la esperanza de vida (R²
 -   **Thinness 1-19 años:** cada punto porcentual adicional de prevalencia de delgadez en jóvenes se asocia con una disminución de \~0.15 años, actuando como indicador de desnutrición y condiciones de salud precarias.
 
 En síntesis, la esperanza de vida está determinada principalmente por el desarrollo socioeconómico (efecto positivo dominante) y por la mortalidad adulta y la carga de enfermedad (efectos negativos), en línea con las hipótesis planteadas en la exploración.
+
+------------------------------------------------------------------------
 
 # Regresión Logística
 
