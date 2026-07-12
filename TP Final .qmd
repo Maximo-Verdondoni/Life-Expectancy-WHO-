@@ -31,10 +31,11 @@ library(ggplot2)
 library(car)
 library(MASS)
 library(broom)
+library(here)
 ```
 
 ```{r}
-path <- "C:\\Users\\maxim\\Documents\\Austral\\3ro\\1C\\Taller Procesamiento Datos\\Final\\Life Expectancy Data.csv"
+path <- "Life Expectancy Data.csv"
 
 df_full <- read_csv(path, col_names = TRUE, show_col_types = FALSE) |> 
   rename_with(trimws)
@@ -48,9 +49,9 @@ El corpus de datos estructura sus variables predictoras en cuatro categorías fu
 
 Para extraer inferencias estadísticamente significativas, la investigación implementa una estrategia de modelado dual. Ambos abordajes comparten estrictamente el mismo espacio de características garantizando que ambos modelos relaten la misma dinámica subyacente:
 
--   **Modelo de Regresión Lineal Múltiple:** Diseñado para predecir la variable respuesta cuantitativa en su escala continua original (`Life.expectancy`). Este enfoque permitirá cuantificar la magnitud y la dirección del impacto aislado que cada predictor ejerce sobre la expectativa de vida esperada en años.
+- **Modelo de Regresión Lineal Múltiple:** Diseñado para predecir la variable respuesta cuantitativa en su escala continua original (`Life.expectancy`). Este enfoque permitirá cuantificar la magnitud y la dirección del impacto aislado que cada predictor ejerce sobre la expectativa de vida esperada en años.
 
--   **Modelo de Regresión Logística:** Orientado a resolver un problema de clasificación binaria derivado de la variable objetivo. Para este modelo, la esperanza de vida se transforma en una variable categórica dicotómica (*esperanza_alta* y *esperanza_baja*). El criterio de partición principal se establece en la mediana de la distribución muestral de 2015; esta decisión metodológica garantiza un balanceo equitativo de las clases, optimizando la convergencia del entrenamiento y la interpretabilidad de la métrica AUC. A modo de análisis de robustez, se contrastarán estos resultados iterando la partición bajo un umbral de 70 años, valor utilizado como estándar de desarrollo por la OMS.
+- **Modelo de Regresión Logística:** Orientado a resolver un problema de clasificación binaria derivado de la variable objetivo. Para este modelo, la esperanza de vida se transforma en una variable categórica dicotómica (*esperanza_alta* y *esperanza_baja*). El criterio de partición principal se establece en la mediana de la distribución muestral de 2015; esta decisión metodológica garantiza un balanceo equitativo de las clases, optimizando la convergencia del entrenamiento y la interpretabilidad de la métrica AUC. A modo de análisis de robustez, se contrastarán estos resultados iterando la partición bajo un umbral de 70 años, valor utilizado como estándar de desarrollo por la OMS.
 
 Bajo este diseño experimental, se omite de forma rigurosa la inclusión de la métrica continua original como variable predictora en la clasificación logística, previniendo la fuga de información (*data leakage*)
 
@@ -92,7 +93,7 @@ df_2015_raw <- df_full |> filter(Year == 2015)
 colSums(is.na(df_2015_raw))
 ```
 
--   **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
+- **Imputación Histórica (LOCF):** Aprovechando que disponemos de un historial temporal continuo (2000-2015), utilizamos el método LOCF (*Last Observation Carried Forward*). Si en 2015 no se registró un valor, lo reemplazamos con el valor más reciente observado en años anteriores para ese mismo país
 
 ```{r}
 df_imp <- df_full |>
@@ -106,14 +107,14 @@ df_imp <- df_full |>
 df_2015 <- df_imp |> filter(Year == 2015)
 ```
 
--   **Eliminación de Variables Críticas:** Las variables `Alcohol` y `Total expenditure` presentaron un déficit crítico de datos en su origen. Por otro lado, la variable `Population` mantiene 40 residuos sobre \~183 (aprox. 22%). Imputar casi un cuarto de una columna con una medida de tendencia central introduciría un sesgo severo, sumado a que es una predictora débil. Decidimos descartar estas tres columnas, junto con la variable `Year` (que pasó a ser una constante tras el filtrado)
+- **Eliminación de Variables Críticas:** Las variables `Alcohol` y `Total expenditure` presentaron un déficit crítico de datos en su origen. Por otro lado, la variable `Population` mantiene 40 residuos sobre \~183 (aprox. 22%). Imputar casi un cuarto de una columna con una medida de tendencia central introduciría un sesgo severo, sumado a que es una predictora débil. Decidimos descartar estas tres columnas, junto con la variable `Year` (que pasó a ser una constante tras el filtrado)
 
 ```{r}
 df_2015 <- df_2015 |>
   dplyr::select(-Alcohol, -`Total expenditure`, -Population, -Year)
 ```
 
--   **Imputación Residual:** Para los pocos NaNs que quedaron pendientes (países sin ningún historial en la ventana de 15 años), optamos por imputarlos con la mediana agrupada por `Status`. Esto respeta las asimetrías y diferencias estructurales entre países desarrollados y en vías de desarrollo
+- **Imputación Residual:** Para los pocos NaNs que quedaron pendientes (países sin ningún historial en la ventana de 15 años), optamos por imputarlos con la mediana agrupada por `Status`. Esto respeta las asimetrías y diferencias estructurales entre países desarrollados y en vías de desarrollo
 
 ```{r}
 df_clean <- df_2015 |>
@@ -126,7 +127,7 @@ df_clean <- df_2015 |>
 colSums(is.na(df_clean))
 ```
 
--   Recodificamos `Status` a factor y creamos la variable respuesta binaria `esperanza_alta` a partir de la mediana de la esperanza de vida
+- Recodificamos `Status` a factor y creamos la variable respuesta binaria `esperanza_alta` a partir de la mediana de la esperanza de vida
 
 ```{r}
 # Recodificación + variable derivada
@@ -140,7 +141,7 @@ df_clean <- df_clean |>
   )
 ```
 
--   **Detección y Tratamiento de Valores Atípicos:** Analizamos los atípicos univariados con la regla del rango intercuartílico (1.5·IQR) sobre las variables estandarizadas. El conteo revela dos patrones distintos. Por un lado, variables con fuerte asimetría a derecha (`HIV/AIDS`, `Measles`, `infant deaths`, `under-five deaths`, `GDP`, `percentage expenditure`), donde los valores extremos corresponden a países en situaciones reales y se abordarán mediante transformaciones logarítmicas en la etapa de modelado. Por otro, coberturas de inmunización acotadas en torno al 99% (`Polio`, `Hepatitis B`, `Diphtheria`), cuyos atípicos aparecen en la cola inferior —países con baja cobertura— y no responden a asimetría a derecha, por lo que se conservan sin transformar. En ambos casos, dado que cada observación es un país real, optamos por **no eliminar ni recortar** los valores atípicos: hacerlo descartaría información sustantiva e introduciría un sesgo de selección. El impacto sobre el ajuste se evaluará más adelante con los diagnósticos de influencia (distancia de Cook y *leverage*).
+- **Detección y Tratamiento de Valores Atípicos:** Analizamos los atípicos univariados con la regla del rango intercuartílico (1.5·IQR) sobre las variables estandarizadas. El conteo revela dos patrones distintos. Por un lado, variables con fuerte asimetría a derecha (`HIV/AIDS`, `Measles`, `infant deaths`, `under-five deaths`, `GDP`, `percentage expenditure`), donde los valores extremos corresponden a países en situaciones reales y se abordarán mediante transformaciones logarítmicas en la etapa de modelado. Por otro, coberturas de inmunización acotadas en torno al 99% (`Polio`, `Hepatitis B`, `Diphtheria`), cuyos atípicos aparecen en la cola inferior —países con baja cobertura— y no responden a asimetría a derecha, por lo que se conservan sin transformar. En ambos casos, dado que cada observación es un país real, optamos por **no eliminar ni recortar** los valores atípicos: hacerlo descartaría información sustantiva e introduciría un sesgo de selección. El impacto sobre el ajuste se evaluará más adelante con los diagnósticos de influencia (distancia de Cook y *leverage*).
 
 ```{r}
 # --- Detección de atípicos univariados (regla IQR) ---
@@ -270,13 +271,21 @@ df_clean |>
 
 Los gráficos revelan formas de relación heterogéneas.
 
--   `Income_composition_of_resources` presenta una relación positiva marcadamente lineal,
+- `Income_composition_of_resources` presenta una relación positiva marcadamente lineal
 
--   `Adult_Mortality` una relación negativa aproximadamente lineal en su tramo principal.
+```{r}
+cor(df_clean$`Life expectancy`,df_clean$`Income composition of resources`)
+```
 
--   En cambio, `HIV/AIDS` exhibe un patrón fuertemente no lineal: la esperanza de vida cae de forma abrupta ante incrementos iniciales y luego se estabiliza, lo que sugiere una transformación logarítmica para linealizar la relación.
+- `Adult_Mortality` una relación negativa aproximadamente lineal en su tramo principal.
 
--   `Schooling` muestra una forma sigmoidea con una zona central de crecimiento pronunciado. Estas observaciones fundamentan la exploración de transformaciones (en particular sobre `HIV/AIDS`) y la eventual inclusión de términos no lineales en la etapa de modelado.
+```{r}
+cor(df_clean$`Life expectancy`,df_clean$`Adult Mortality`)
+```
+
+- En cambio, `HIV/AIDS` exhibe un patrón fuertemente no lineal: la esperanza de vida cae de forma abrupta ante incrementos iniciales y luego se estabiliza, lo que sugiere una transformación logarítmica para linealizar la relación.
+
+- `Schooling` muestra una forma sigmoidea con una zona central de crecimiento pronunciado. Estas observaciones fundamentan la exploración de transformaciones (en particular sobre `HIV/AIDS`) y la eventual inclusión de términos no lineales en la etapa de modelado.
 
 ## 4. Modelo de Regresión Lineal
 
@@ -285,10 +294,10 @@ Antes de empezar con el modelado, arreglamos los nombres de las columnas para si
 ```{r}
 library(janitor)
 df_clean <- df_clean |> clean_names()
-names(df_clean)   # mirá cómo quedaron
+names(df_clean) 
 ```
 
-Ajustamos un modelo de regresión lineal múltiple para explicar la esperanza de vida. Partimos de un modelo con todas las predictoras disponibles y evaluamos la multicolinealidad mediante el factor de inflación de la varianza (VIF), a fin de depurar las variables redundantes detectadas en el análisis exploratorio antes de aplicar la selección de variables
+Ajustamos un modelo de regresión lineal múltiple para explicar la esperanza de vida. Partimos de un modelo con todas las predictoras disponibles y evaluamos la multicolinealidad mediante el factor de inflación de la varianza (VIF), a fin de eliminar las variables redundantes detectadas en el análisis exploratorio antes de aplicar la selección de variables
 
 ```{r}
 # Data para la lineal: fuera el identificador (country) y la binaria derivada (leakage)
