@@ -560,6 +560,46 @@ Las métricas de desempeño sobre este nuevo corte exhibieron una mejora sustanc
 
 Esta coherencia estructural entre ambos modelos logísticos confirma la robustez del análisis: independientemente de dónde se trace la línea de corte para definir una "alta" esperanza de vida, el desarrollo humano integral y la tasa de mortalidad adulta emergen como los determinantes universales que separan a las naciones.
 
+## Extra: Validación externa
+
+Evaluamos el modelo logístico entrenado en 2015 sobre los datos de 2010 —los mismos países en un año anterior—, sin reajustar los coeficientes y clasificando con el mismo umbral (la mediana de 2015).
+
+```{r}
+## --- Validación externa: aplicar el modelo de 2015 sobre 2010 ---
+
+# Umbral de clasificación = la MISMA mediana de 2015 usada al entrenar
+umbral_2015 <- median(df_clean$life_expectancy)
+
+# Datos de 2010 con idéntico preprocesamiento (LOCF ya está en df_imp)
+df_2010 <- df_imp |>
+  filter(Year == 2010) |>
+  dplyr::select(-Alcohol, -`Total expenditure`, -Population, -Year) |>
+  group_by(Status) |>
+  mutate(across(where(is.numeric),
+                ~ ifelse(is.na(.), median(., na.rm = TRUE), .))) |>
+  ungroup() |>
+  clean_names() |>
+  mutate(esperanza_alta = factor(
+    if_else(life_expectancy >= umbral_2015, "Alta", "Baja"),
+    levels = c("Baja", "Alta")))
+
+# Predecir con el modelo entrenado en 2015, SIN reajustar
+prob_2010  <- predict(log_step, newdata = df_2010, type = "response")
+clase_2010 <- factor(ifelse(prob_2010 >= 0.5, "Alta", "Baja"),
+                     levels = c("Baja", "Alta"))
+
+# Desempeño sobre el año no visto
+confusionMatrix(clase_2010, df_2010$esperanza_alta, positive = "Alta")
+roc_2010 <- roc(df_2010$esperanza_alta, prob_2010, levels = c("Baja", "Alta"))
+auc(roc_2010)
+```
+
+El modelo mantuvo un desempeño sólido: **exactitud del 86.3%** (IC 95%: 80.5%–91.0%) y **AUC de 0.928**, muy próximos a los valores originales, lo que evidencia la estabilidad temporal del modelo estimado.
+
+En 2010, la esperanza de vida global era más baja: solo el 39.9% de los países superaba el umbral de 2015 (frente al 50% original). Por eso el modelo predice de más la clase "Alta" y baja la especificidad (0.81): marca como "Alta" a países cuyo perfil ya era bueno, pero cuya esperanza de vida aún no había alcanzado la vara de 2015.
+
+**Cabe aclarar que esta validación confirma la robustez *temporal* del modelo más que su generalización a países no observados.**
+
 # Síntesis y Limitaciones
 
 ## Síntesis de resultados
